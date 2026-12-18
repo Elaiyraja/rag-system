@@ -70,3 +70,48 @@ test("assistant rejects empty questions without calling Ollama", async () => {
   assert.match((await response.json()).error, /Enter a question/);
   assert.equal(called, false);
 });
+
+test("local API serves account-scoped private records through the same auth handler", async () => {
+  const baseUrl = await startServer({
+    env:{
+      OLLAMA_HOST:"http://127.0.0.1:11434",
+      GOOGLE_CLIENT_ID:"test-client",
+      DATA_ALLOWED_ORIGINS:"http://localhost:5173"
+    },
+    authenticateGoogleToken:async token => ({id:token, email:"local@example.com"}),
+    getRecordsCollection:async () => ({
+      find(filter) {
+        assert.deepEqual(filter, {ownerId:"google-account-id"});
+        return {sort() { return this; }, toArray:async () => []};
+      }
+    })
+  });
+  const response = await fetch(`${baseUrl}/api/records`, {
+    headers:{
+      authorization:"Bearer google-account-id",
+      origin:"http://localhost:5173"
+    }
+  });
+  const data = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), "http://localhost:5173");
+  assert.deepEqual(data.records, []);
+});
+
+test("local API exposes the Google client ID without requiring a Pages build variable", async () => {
+  const baseUrl = await startServer({
+    env:{
+      OLLAMA_HOST:"http://127.0.0.1:11434",
+      GOOGLE_CLIENT_ID:"public-client-id.apps.googleusercontent.com",
+      DATA_ALLOWED_ORIGINS:"http://localhost:5173"
+    }
+  });
+  const response = await fetch(`${baseUrl}/api/config`, {
+    headers:{origin:"http://localhost:5173"}
+  });
+  const data = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(data.googleClientId, "public-client-id.apps.googleusercontent.com");
+});

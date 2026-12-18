@@ -1,15 +1,33 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, LayoutDashboard, Users, FileText, HeartPulse, CalendarDays, Search, Bell, Plus, UploadCloud, AlertTriangle, CheckCircle2, Clock3, Trash2, ChevronRight, Stethoscope, Moon, Brain, Footprints, Heart, X, Bot, Mic, Send, Volume2, VolumeX } from "lucide-react";
+import { Activity, LayoutDashboard, Users, FileText, HeartPulse, CalendarDays, Search, Plus, UploadCloud, AlertTriangle, Clock3, Trash2, ChevronRight, Stethoscope, Moon, Brain, Footprints, Heart, X, Bot, Mic, Send, Volume2, VolumeX, LogOut } from "lucide-react";
 import "./style.css";
 import "./navigation.css";
 import "./assistant.css";
+import "./privacy.css";
 
-const initialPatients = [
-  { id: 1, name: "Ananya R.", age: 24, sex: "Female", code: "PT-1001", last: "Today", status: "Review" },
-  { id: 2, name: "Arun K.", age: 31, sex: "Male", code: "PT-1002", last: "Yesterday", status: "Stable" },
-  { id: 3, name: "Meera S.", age: 28, sex: "Female", code: "PT-1003", last: "Dec 15", status: "Follow-up" }
-];
+function emptyAssessmentForm() {
+  return {abdominal:false, leg:false, headache:false, sleep:false, fatigue:false, irregular:false, periodPain:false, pain:3, duration:"today", worsening:"no", severe:"no", fainting:"no", breathing:"no", notes:""};
+}
+
+async function requestPrivateData(apiUrl, token, method = "GET", body) {
+  const response = await fetch(apiUrl || "/api/records", {
+    method,
+    headers:{
+      authorization:`Bearer ${token}`,
+      ...(body ? {"content-type":"application/json"} : {})
+    },
+    ...(body ? {body:JSON.stringify(body)} : {})
+  });
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("The private records service returned an invalid response.");
+  }
+  if (!response.ok) throw new Error(data.error || "Private records could not be loaded or saved.");
+  return data;
+}
 
 function assess(data) {
   const symptoms = [];
@@ -36,8 +54,18 @@ function assess(data) {
 }
 
 function App() {
-  const [patients, setPatients] = useState(initialPatients);
-  const [active, setActive] = useState(initialPatients[0]);
+  const [patients, setPatients] = useState([]);
+  const [active, setActive] = useState(null);
+  const [idToken, setIdToken] = useState("");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [googleClientId, setGoogleClientId] = useState(import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "");
+  const [identityConfigLoading, setIdentityConfigLoading] = useState(!import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim());
+  const [identityError, setIdentityError] = useState("");
+  const [recordsError, setRecordsError] = useState("");
+  const [recordsLoading, setRecordsLoading] = useState(false);
+  const [assessmentSaving, setAssessmentSaving] = useState(false);
+  const googleButtonRef = useRef(null);
+  const idTokenRef = useRef("");
   const [activeNav, setActiveNav] = useState("overview");
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState([]);
@@ -63,13 +91,16 @@ function App() {
   const speechWorkerRef = useRef(null);
   const [showForm, setShowForm] = useState(false);
   const [result, setResult] = useState(null);
-  const [form, setForm] = useState({ abdominal:false, leg:false, headache:false, sleep:false, fatigue:false, irregular:false, periodPain:false, pain:3, duration:"today", worsening:"no", severe:"no", fainting:"no", breathing:"no", notes:"" });
+  const [form, setForm] = useState(emptyAssessmentForm);
   const [newPatient, setNewPatient] = useState({name:"", age:"", sex:"Female"});
   const filtered = patients.filter(p => p.name.toLowerCase().includes(query.toLowerCase()) || p.code.toLowerCase().includes(query.toLowerCase()));
   const update = (key, value) => setForm(old => ({...old, [key]:value}));
   const assessment = result || {level:"green", score:1, label:"No assessment yet", advice:"Enter symptoms to view a demo urgency indication.", symptoms:[]};
   const hostedAssistantUrl = import.meta.env.VITE_ASSISTANT_API_URL?.trim() || "";
+  const privateDataApiUrl = import.meta.env.VITE_DATA_API_URL?.trim() || "";
   const isPagesBuild = import.meta.env.BASE_URL === "/rag-system/";
+  const authConfigApiUrl = import.meta.env.VITE_AUTH_CONFIG_URL?.trim()
+    || (isPagesBuild ? "https://rag-system-lyart-xi.vercel.app/api/config" : "/api/config");
   const usesHostedAssistant = Boolean(hostedAssistantUrl) || (import.meta.env.PROD && !isPagesBuild);
   function navigateTo(section) {
     setActiveNav(section);
@@ -77,6 +108,117 @@ function App() {
   }
   const canListen = typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+  useEffect(() => {
+    if (googleClientId) {
+      setIdentityConfigLoading(false);
+      return undefined;
+    }
+    let disposed = false;
+    async function loadGoogleClientId() {
+      setIdentityConfigLoading(true);
+      setIdentityError("");
+      try {
+        const response = await fetch(authConfigApiUrl, {headers:{accept:"application/json"}});
+        let data;
+        try {
+          data = await response.json();
+        } catch {
+          throw new Error("The sign-in configuration service returned an invalid response.");
+        }
+        if (!response.ok) throw new Error(data.error || "Google sign-in configuration could not be loaded.");
+        const clientId = typeof data.googleClientId === "string" ? data.googleClientId.trim() : "";
+        if (!clientId) throw new Error("Google sign-in configuration did not include a client ID.");
+        if (!disposed) setGoogleClientId(clientId);
+      } catch (error) {
+        if (!disposed) setIdentityError(error.message || "Google sign-in configuration could not be loaded.");
+      } finally {
+        if (!disposed) setIdentityConfigLoading(false);
+      }
+    }
+    void loadGoogleClientId();
+    return () => {
+      disposed = true;
+    };
+  }, [googleClientId, authConfigApiUrl]);
+
+  useEffect(() => {
+    if (!googleClientId) return undefined;
+    let disposed = false;
+    const renderGoogleButton = () => {
+      if (disposed || !window.google?.accounts?.id || !googleButtonRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id:googleClientId,
+        callback:response => {
+          if (response.credential) {
+            setIdentityError("");
+            idTokenRef.current = response.credential;
+            setIdToken(response.credential);
+          } else {
+            setIdentityError("Google did not return a sign-in credential. Please try again.");
+          }
+        },
+        auto_select:false
+      });
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        type:"standard",
+        theme:"outline",
+        size:"large",
+        text:"signin_with",
+        shape:"pill",
+        width:320
+      });
+    };
+    let script = document.querySelector('script[data-google-identity]');
+    if (!script) {
+      script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      script.dataset.googleIdentity = "true";
+      document.head.appendChild(script);
+    }
+    if (window.google?.accounts?.id) {
+      renderGoogleButton();
+    } else {
+      script.addEventListener("load", renderGoogleButton);
+      script.addEventListener("error", () => {
+        if (!disposed) setIdentityError("Google sign-in could not load. Check your connection and try again.");
+      }, {once:true});
+    }
+    return () => {
+      disposed = true;
+      script.removeEventListener("load", renderGoogleButton);
+    };
+  }, [googleClientId, !idToken]);
+
+  useEffect(() => {
+    if (!idToken) return undefined;
+    let disposed = false;
+    async function loadPrivateRecords() {
+      setRecordsLoading(true);
+      setRecordsError("");
+      try {
+        const data = await requestPrivateData(privateDataApiUrl, idToken);
+        if (disposed || idTokenRef.current !== idToken) return;
+        const records = data.records || [];
+        setAccountEmail(data.account?.email || "");
+        setPatients(records);
+        setActive(records[0] || null);
+        const savedAssessment = records[0]?.assessment;
+        setForm(savedAssessment ? {...emptyAssessmentForm(), ...savedAssessment} : emptyAssessmentForm());
+        setResult(savedAssessment ? assess(savedAssessment) : null);
+      } catch (error) {
+        if (!disposed && idTokenRef.current === idToken) setRecordsError(error.message || "Private records could not be loaded.");
+      } finally {
+        if (!disposed && idTokenRef.current === idToken) setRecordsLoading(false);
+      }
+    }
+    void loadPrivateRecords();
+    return () => {
+      disposed = true;
+    };
+  }, [idToken, privateDataApiUrl]);
 
   useEffect(() => () => {
     recognitionRef.current?.abort();
@@ -314,16 +456,88 @@ function App() {
     if (!voiceReplies && !canSpeak) setVoiceNotice("Spoken responses are not supported in this browser.");
   }
 
-  function addPatient(e) {
+  async function addPatient(e) {
     e.preventDefault();
     if (!newPatient.name.trim() || !newPatient.age) return;
-    const p = {id:Date.now(), name:newPatient.name, age:Number(newPatient.age), sex:newPatient.sex, code:"PT-"+Math.floor(1000+Math.random()*8999), last:"Just now", status:"New"};
-    setPatients(old => [p,...old]); setActive(p); setNewPatient({name:"",age:"",sex:"Female"}); setShowForm(false); setResult(null);
+    const requestToken = idTokenRef.current;
+    setRecordsError("");
+    try {
+      const data = await requestPrivateData(privateDataApiUrl, requestToken, "POST", newPatient);
+      if (idTokenRef.current !== requestToken) return;
+      const p = data.record;
+      setPatients(old => [p,...old]);
+      setActive(p);
+      setForm(emptyAssessmentForm());
+      setNewPatient({name:"",age:"",sex:"Female"});
+      setShowForm(false);
+      setResult(null);
+    } catch (error) {
+      if (idTokenRef.current === requestToken) setRecordsError(error.message || "Patient record could not be saved.");
+    }
+  }
+  async function saveAssessment() {
+    if (!active || assessmentSaving) return;
+    const requestToken = idTokenRef.current;
+    const recordId = active.id;
+    setAssessmentSaving(true);
+    setRecordsError("");
+    try {
+      await requestPrivateData(privateDataApiUrl, requestToken, "PATCH", {recordId, assessment:form});
+      if (idTokenRef.current !== requestToken) return;
+      const savedAssessment = {...form};
+      setPatients(old => old.map(patient => patient.id === recordId ? {...patient, assessment:savedAssessment} : patient));
+      setActive(old => old?.id === recordId ? {...old, assessment:savedAssessment} : old);
+      setResult(assess(savedAssessment));
+    } catch (error) {
+      if (idTokenRef.current === requestToken) setRecordsError(error.message || "Assessment could not be saved.");
+    } finally {
+      setAssessmentSaving(false);
+    }
+  }
+  function signOut() {
+    window.google?.accounts?.id?.disableAutoSelect();
+    idTokenRef.current = "";
+    setIdToken("");
+    setAccountEmail("");
+    setPatients([]);
+    setActive(null);
+    setFiles([]);
+    setQuery("");
+    setShowForm(false);
+    setNewPatient({name:"", age:"", sex:"Female"});
+    setAssistantQuestion("");
+    setForm(emptyAssessmentForm());
+    setResult(null);
+    setRecordsError("");
+    setAssistantMessages([{
+      id:"welcome",
+      role:"assistant",
+      text:"Ask about the built-in educational demo notes. I don't access uploaded documents or provide medical advice."
+    }]);
   }
   function handleFiles(e) {
     const picked = Array.from(e.target.files || []).map(f => ({id:Date.now()+Math.random(), name:f.name, size:(f.size/1024).toFixed(0)+" KB", type:f.type || "Document"}));
     setFiles(old => [...old,...picked]);
     e.target.value = "";
+  }
+
+  if (!idToken) {
+    return <main className="auth-page">
+      <section className="auth-card">
+        <div className="brand-mark auth-brand"><HeartPulse size={25}/></div>
+        <p className="eyebrow">CARESPHERE PRIVATE WORKSPACE</p>
+        <h1>Sign in to your account</h1>
+        <p className="auth-description">Patient records are kept separate by the verified Google account that created them. Sign in to view or add this account's records.</p>
+        <div ref={googleButtonRef} className="google-signin-button"/>
+        {identityConfigLoading&&<p className="auth-description" role="status">Loading Google sign-in…</p>}
+        {identityError&&<p className="auth-error" role="alert">{identityError}</p>}
+        <div className="auth-privacy"><AlertTriangle size={16}/><span>MongoDB stores records remotely; this is not local-only processing. Google sign-in restricts access through the app but does not make this demo suitable for real patient data. Do not enter real health information.</span></div>
+      </section>
+    </main>;
+  }
+
+  if (recordsLoading) {
+    return <main className="auth-page"><section className="auth-card" role="status"><div className="loading-dot"/> Loading private records for this account…</section></main>;
   }
 
   return <div className="app-shell">
@@ -336,39 +550,43 @@ function App() {
       <button className={"nav "+(activeNav==="assessment"?"active":"")} aria-current={activeNav==="assessment"?"page":undefined} onClick={()=>navigateTo("assessment")}><Activity/> Health assessment</button>
       <button className={"nav "+(activeNav==="assistant"?"active":"")} aria-current={activeNav==="assistant"?"page":undefined} onClick={()=>navigateTo("assistant")}><Bot/> Assistant</button>
       <button className={"nav "+(activeNav==="appointments"?"active":"")} aria-current={activeNav==="appointments"?"page":undefined} onClick={()=>navigateTo("appointments")}><CalendarDays/> Appointments</button>
-      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><Stethoscope size={18}/></div><b>Clinical demo mode</b><p>Sample data only. Not connected to a hospital record system.</p></div><div className="profile"><div className="avatar">DR</div><div><b>Demo Clinician</b><small>Workspace admin</small></div><ChevronRight size={17}/></div></div>
+      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><Stethoscope size={18}/></div><b>Private account</b><p>Records shown here belong to the signed-in Google account.</p></div><div className="profile"><div className="avatar">{accountEmail.slice(0,1).toUpperCase()||"G"}</div><div className="account-profile"><b>{accountEmail||"Google account"}</b><small>Signed in</small></div></div></div>
     </aside>
 
     <main className="main">
-      <header className="topbar" id="overview"><div><div className="eyebrow">CLINICAL WORKSPACE / OVERVIEW</div><h1>Patient care overview</h1><p className="sub">Review patient records and capture symptom history.</p></div><div className="top-actions"><button className="icon-btn"><Bell size={19}/><i/></button><div className="top-avatar">DR</div></div></header>
+      <header className="topbar" id="overview"><div><div className="eyebrow">PRIVATE CLINICAL DEMO / OVERVIEW</div><h1>Patient care overview</h1><p className="sub">Review records saved to this Google account.</p></div><div className="top-actions"><span className="signed-in-email">{accountEmail}</span><button className="primary small" onClick={signOut}><LogOut size={15}/> Sign out</button></div></header>
+      {recordsError&&<p className="records-error" role="alert">{recordsError}</p>}
       <section className="stats">
-        <div className="stat-card"><div className="stat-icon blue"><Users/></div><div><span>Total patients</span><strong>{patients.length.toString().padStart(2,"0")}</strong><small>Demo patient profiles</small></div><div className="stat-trend">+1 today</div></div>
-        <div className="stat-card"><div className="stat-icon mint"><Activity/></div><div><span>Assessments</span><strong>{result ? "01" : "00"}</strong><small>Current session</small></div></div>
+        <div className="stat-card"><div className="stat-icon blue"><Users/></div><div><span>Total patients</span><strong>{patients.length.toString().padStart(2,"0")}</strong><small>Private account records</small></div></div>
+        <div className="stat-card"><div className="stat-icon mint"><Activity/></div><div><span>Assessments</span><strong>{patients.filter(patient => patient.assessment).length.toString().padStart(2,"0")}</strong><small>Saved to MongoDB</small></div></div>
         <div className="stat-card"><div className="stat-icon amber"><Clock3/></div><div><span>Need review</span><strong>{result && result.level !== "green" ? "01" : "00"}</strong><small>Based on demo rules</small></div></div>
       </section>
 
       <div className="content-grid">
         <section className="panel patient-panel" id="patients">
-          <div className="panel-head"><div><h2>Patients</h2><p>Select a patient to review their profile</p></div><button className="primary small" onClick={()=>setShowForm(true)}><Plus size={16}/> Add patient</button></div>
+          <div className="panel-head"><div><h2>Patients</h2><p>Select a private record to review</p></div><button className="primary small" onClick={()=>setShowForm(true)} disabled={assessmentSaving}><Plus size={16}/> Add patient</button></div>
           <div className="searchbox"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search patient name or ID"/></div>
-          <div className="patient-list">{filtered.map(p=><button key={p.id} className={"patient-row "+(active.id===p.id?"selected":"")} onClick={()=>{setActive(p);setResult(null);}}><div className="patient-avatar">{p.name.split(" ").map(x=>x[0]).join("").replace(".","").slice(0,2)}</div><div className="patient-info"><b>{p.name}</b><small>{p.code} · {p.age} yrs · {p.sex}</small></div><span className={"status "+(p.status==="Stable"?"stable":p.status==="Review"?"review":"follow")}>{p.status}</span><ChevronRight size={16} className="chev"/></button>)}</div>
-          <div className="panel-foot">Showing {filtered.length} patient profiles <span>Demo records</span></div>
+          <div className="patient-list">{filtered.length ? filtered.map(p=><button key={p.id} disabled={assessmentSaving} className={"patient-row "+(active?.id===p.id?"selected":"")} onClick={()=>{setActive(p);setFiles([]);setForm(p.assessment?{...emptyAssessmentForm(),...p.assessment}:emptyAssessmentForm());setResult(p.assessment?assess(p.assessment):null);}}><div className="patient-avatar">{p.name.split(" ").map(x=>x[0]).join("").replace(".","").slice(0,2)}</div><div className="patient-info"><b>{p.name}</b><small>{p.code} · {p.age} yrs · {p.sex}</small></div><span className={"status "+(p.status==="Stable"?"stable":p.status==="Review"?"review":"follow")}>{p.status}</span><ChevronRight size={16} className="chev"/></button>) : <div className="empty-private-records">No saved patient records{query?" match this search":""}. Add a record to begin.</div>}</div>
+          <div className="panel-foot">Showing {filtered.length} private records <span>Google account scoped</span></div>
         </section>
 
         <section className="panel profile-panel">
-          <div className="panel-head"><div><h2>Patient profile</h2><p>Selected patient information</p></div><span className="record-tag">● Active record</span></div>
-          <div className="profile-summary"><div className="big-avatar">{active.name.split(" ").map(x=>x[0]).join("").replace(".","").slice(0,2)}</div><div><h3>{active.name}</h3><p>{active.code}</p><div className="profile-meta"><span>{active.age} years</span><span>{active.sex}</span><span>Updated {active.last}</span></div></div></div>
-          <div className="detail-grid"><div><small>Patient ID</small><b>{active.code}</b></div><div><small>Age</small><b>{active.age} years</b></div><div><small>Sex</small><b>{active.sex}</b></div><div><small>Record type</small><b>Demo profile</b></div></div>
-          <div className="section-divider"/>
-          <div className="panel-head compact" id="records"><div><h3>Medical documents</h3><p>Upload reports for this demo session</p></div><label className="upload-btn"><UploadCloud size={16}/> Upload<input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" onChange={handleFiles}/></label></div>
-          <div className="file-list">{files.length===0?<div className="empty-files"><FileText size={22}/><span>No documents uploaded yet</span><small>PDF, JPG, PNG, DOC up to your browser's limits</small></div>:files.map(f=><div className="file-row" key={f.id}><div className="file-icon"><FileText size={18}/></div><div className="file-info"><b>{f.name}</b><small>{f.size} · {f.type}</small></div><button className="remove" onClick={()=>setFiles(old=>old.filter(x=>x.id!==f.id))} aria-label="Remove file"><Trash2 size={16}/></button></div>)}</div>
-          <p className="privacy-note"><AlertTriangle size={14}/> Demo only: files are listed in this browser session and are not securely uploaded to a server.</p>
+          {active ? <>
+            <div className="panel-head"><div><h2>Patient profile</h2><p>Selected account-owned record</p></div><span className="record-tag">● Private record</span></div>
+            <div className="profile-summary"><div className="big-avatar">{active.name.split(" ").map(x=>x[0]).join("").replace(".","").slice(0,2)}</div><div><h3>{active.name}</h3><p>{active.code}</p><div className="profile-meta"><span>{active.age} years</span><span>{active.sex}</span><span>Updated {new Date(active.last).toLocaleDateString()}</span></div></div></div>
+            <div className="detail-grid"><div><small>Patient ID</small><b>{active.code}</b></div><div><small>Age</small><b>{active.age} years</b></div><div><small>Sex</small><b>{active.sex}</b></div><div><small>Record type</small><b>Private account record</b></div></div>
+            <div className="section-divider"/>
+            <div className="panel-head compact" id="records"><div><h3>Medical documents</h3><p>Files stay in this browser session only</p></div><label className="upload-btn"><UploadCloud size={16}/> Select files<input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" onChange={handleFiles}/></label></div>
+            <div className="file-list">{files.length===0?<div className="empty-files"><FileText size={22}/><span>No documents selected</span><small>Selected files are not uploaded or saved.</small></div>:files.map(f=><div className="file-row" key={f.id}><div className="file-icon"><FileText size={18}/></div><div className="file-info"><b>{f.name}</b><small>{f.size} · {f.type}</small></div><button className="remove" onClick={()=>setFiles(old=>old.filter(x=>x.id!==f.id))} aria-label="Remove file"><Trash2 size={16}/></button></div>)}</div>
+            <p className="privacy-note"><AlertTriangle size={14}/> Do not select real medical documents. File contents are not uploaded to MongoDB.</p>
+          </> : <div className="empty-profile"><Users size={24}/><h2>No patient selected</h2><p>Add a private record under this Google account to get started.</p></div>}
         </section>
       </div>
 
       <section className="panel assessment-panel" id="assessment">
         <div className="panel-head"><div><h2>Symptom & body condition assessment</h2><p>Record symptoms reported by the patient. This is not a diagnosis.</p></div><span className="demo-pill">RULE-BASED DEMO</span></div>
         <div className="assessment-layout">
+          <fieldset className="assessment-fields" disabled={!active || assessmentSaving}>
           <div className="symptom-area">
             <h3>Current symptoms</h3><p className="hint">Select all symptoms the patient reports.</p>
             <div className="symptom-grid">
@@ -378,8 +596,10 @@ function App() {
             <div className="form-row"><label>Symptoms getting worse?<select value={form.worsening} onChange={e=>update("worsening",e.target.value)}><option value="no">No / not sure</option><option value="yes">Yes</option></select></label><label>Any severe or sudden symptoms?<select value={form.severe} onChange={e=>update("severe",e.target.value)}><option value="no">No</option><option value="yes">Yes</option></select></label></div>
             <div className="form-row"><label>Fainting or feeling about to faint?<select value={form.fainting} onChange={e=>update("fainting",e.target.value)}><option value="no">No</option><option value="yes">Yes</option></select></label><label>Difficulty breathing or chest pain?<select value={form.breathing} onChange={e=>update("breathing",e.target.value)}><option value="no">No</option><option value="yes">Yes</option></select></label></div>
             <label className="notes-label">Additional notes<textarea value={form.notes} onChange={e=>update("notes",e.target.value)} placeholder="When does the pain happen? Does it affect sleep or daily activities? (Avoid unnecessary identifying details.)"/></label>
-            <button className="primary assess-btn" onClick={()=>setResult(assess(form))}><Activity size={17}/> Calculate demo indication</button>
+            {!active&&<p className="assessment-disabled-note">Select or add a patient record before saving an assessment.</p>}
+            <button className="primary assess-btn" onClick={saveAssessment}><Activity size={17}/>{assessmentSaving?"Saving…":"Save demo assessment"}</button>
           </div>
+          </fieldset>
           <aside className="result-card">
             <div className="result-top"><span>ASSESSMENT RESULT</span><span className="spark">✦</span></div>
             <div className={"result-orb "+assessment.level}><div className="orb-inner"><HeartPulse size={30}/><strong>{result ? assessment.score+"/7" : "—"}</strong><small>urgency score</small></div></div>
@@ -417,12 +637,12 @@ function App() {
       </section>
       <section className="panel appointments-panel" id="appointments">
         <div className="panel-head"><div><h2>Appointments</h2><p>Appointment scheduling is not available in this demo.</p></div></div>
-        <div className="empty-files empty-appointments"><CalendarDays size={22}/><span>No appointments to show</span><small>This workspace uses sample patient data only.</small></div>
+        <div className="empty-files empty-appointments"><CalendarDays size={22}/><span>No appointments to show</span><small>Appointment scheduling is not available in this demo.</small></div>
       </section>
       <footer>CareSphere Clinical Demo <span>For educational demonstration only · Not for real patient care</span></footer>
     </main>
 
-    {showForm && <div className="modal-backdrop" onClick={()=>setShowForm(false)}><form className="modal" onSubmit={addPatient} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setShowForm(false)}><X/></button><div className="modal-icon"><Users/></div><h2>Add patient profile</h2><p>Use fictional details for this demo.</p><label>Patient name<input required value={newPatient.name} onChange={e=>setNewPatient({...newPatient,name:e.target.value})} placeholder="e.g. Kavya R."/></label><div className="form-row"><label>Age<input required type="number" min="1" max="120" value={newPatient.age} onChange={e=>setNewPatient({...newPatient,age:e.target.value})} placeholder="Age"/></label><label>Sex<select value={newPatient.sex} onChange={e=>setNewPatient({...newPatient,sex:e.target.value})}><option>Female</option><option>Male</option><option>Other / prefer not to say</option></select></label></div><button className="primary full" type="submit">Create demo patient</button></form></div>}
+    {showForm && <div className="modal-backdrop" onClick={()=>setShowForm(false)}><form className="modal" onSubmit={addPatient} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setShowForm(false)}><X/></button><div className="modal-icon"><Users/></div><h2>Add patient profile</h2><p>This record is stored remotely in MongoDB and linked to your Google account. Use fictional details only.</p><label>Patient name<input required maxLength={100} value={newPatient.name} onChange={e=>setNewPatient({...newPatient,name:e.target.value})} placeholder="e.g. Kavya R."/></label><div className="form-row"><label>Age<input required type="number" min="1" max="120" value={newPatient.age} onChange={e=>setNewPatient({...newPatient,age:e.target.value})} placeholder="Age"/></label><label>Sex<select value={newPatient.sex} onChange={e=>setNewPatient({...newPatient,sex:e.target.value})}><option>Female</option><option>Male</option><option>Other / prefer not to say</option></select></label></div><button className="primary full" type="submit">Create private record</button></form></div>}
   </div>;
 }
 

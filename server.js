@@ -1,6 +1,9 @@
+import "dotenv/config";
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { createConfigHandler } from "./api/config.js";
+import { createRecordsHandler } from "./api/records.js";
 
 export const knowledgeDocuments = [
   {
@@ -168,18 +171,73 @@ async function readJsonBody(request, maxBytes = 12000) {
   }
 }
 
-function sendJson(response, statusCode, data) {
+function sendJson(response, statusCode, data, headers = {}) {
   response.writeHead(statusCode, {
     "content-type":"application/json; charset=utf-8",
-    "cache-control":"no-store"
+    "cache-control":"no-store",
+    ...headers
   });
   response.end(JSON.stringify(data));
 }
 
+function createNodeResponseAdapter(response) {
+  const responseHeaders = {};
+  return {
+    setHeader(name, value) {
+      responseHeaders[name] = value;
+    },
+    status(statusCode) {
+      this.statusCode = statusCode;
+      return this;
+    },
+    json(payload) {
+      sendJson(response, this.statusCode, payload, responseHeaders);
+      return this;
+    },
+    end() {
+      response.writeHead(this.statusCode, responseHeaders);
+      response.end();
+      return this;
+    }
+  };
+}
+
 export function createApiServer(options = {}) {
   const rag = createRagService(options);
+  const config = createConfigHandler({env:options.env || process.env});
+  const records = createRecordsHandler({
+    env:options.env || process.env,
+    authenticate:options.authenticateGoogleToken,
+    getCollection:options.getRecordsCollection
+  });
   return http.createServer(async (request, response) => {
-    if (request.url !== "/api/assistant") {
+    const requestPath = new URL(request.url, "http://localhost").pathname;
+    if (requestPath === "/api/config") {
+      await config({
+        method:request.method,
+        headers:request.headers
+      }, createNodeResponseAdapter(response));
+      return;
+    }
+    if (requestPath === "/api/records") {
+      let body;
+      if (request.method === "POST" || request.method === "PATCH") {
+        try {
+          body = await readJsonBody(request, 16_000);
+        } catch (error) {
+          sendJson(response, error.statusCode || 400, {error:error.message});
+          return;
+        }
+      }
+      await records({
+        method:request.method,
+        headers:request.headers,
+        body,
+        socket:request.socket
+      }, createNodeResponseAdapter(response));
+      return;
+    }
+    if (requestPath !== "/api/assistant") {
       sendJson(response, 404, {error:"Not found."});
       return;
     }
