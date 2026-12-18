@@ -16,6 +16,8 @@ A bright, responsive React/Vite demo for patient profiles, symptom entry, illust
 
 The assistant retrieves from the app's built-in educational demo notes and uses Ollama on this computer to generate a response. It does not retrieve uploaded documents. Browser speech recognition and speech synthesis provide optional voice input and spoken responses. Normal browser recognition may be processed by the browser provider. If it reports a network error, the app records up to 30 seconds and transcribes it in an on-device Whisper worker; the audio is not sent to the model host. The first fallback use downloads the model from Hugging Face into the browser cache, so an internet connection is required once. Do not speak personal or patient information.
 
+The GitHub Pages site is a static UI preview. It cannot run the Node RAG API or access Ollama on your computer; use the local instructions above for assistant answers. A public assistant needs a separately hosted backend.
+
 Optional model/port settings can be supplied as environment variables before starting the app: `OLLAMA_HOST` (defaults to `http://127.0.0.1:11434`), `OLLAMA_CHAT_MODEL` (defaults to `llama3.2`), `OLLAMA_EMBED_MODEL` (defaults to `nomic-embed-text`), and `API_PORT` (defaults to `3001`). The server only accepts a loopback Ollama host so prompts stay on the local machine.
 
 ## Important safety and privacy notes

@@ -88,6 +88,10 @@ function App() {
     e.preventDefault();
     const question = assistantQuestion.trim();
     if (!question || assistantLoading) return;
+    if (import.meta.env.BASE_URL === "/rag-system/") {
+      setAssistantError("GitHub Pages hosts the demo UI only. Run this app locally with Ollama for RAG answers, or deploy the Node RAG API separately.");
+      return;
+    }
 
     setAssistantMessages(old => [...old, {id:Date.now()+Math.random(), role:"user", text:question}]);
     setAssistantQuestion("");
@@ -384,7 +388,7 @@ function App() {
         </div>
       </section>
       <section className="panel assistant-panel" id="assistant">
-        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>Answers are retrieved from built-in educational notes using your local Ollama service.</p></div><span className="demo-pill">LOCAL RAG</span></div>
+        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{import.meta.env.BASE_URL === "/rag-system/"?"The GitHub Pages build hosts the UI only; RAG answers need a separate backend.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">LOCAL RAG</span></div>
         <div className="assistant-safety"><AlertTriangle size={15}/><span>Educational demo only. Don't enter or speak patient-identifying information. Uploaded files are not included. Browser speech may use its provider; a network failure falls back to local transcription. This assistant cannot diagnose or recommend treatment.</span></div>
         <div className="assistant-messages" role="log" aria-live="polite" aria-label="Assistant conversation">
           {assistantMessages.map(message=><article className={"assistant-message "+message.role} key={message.id}>
