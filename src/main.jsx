@@ -80,6 +80,7 @@ function App() {
   const authConfigApiUrl = import.meta.env.VITE_AUTH_CONFIG_URL?.trim()
     || (isPagesBuild ? "https://rag-system-lyart-xi.vercel.app/api/config" : "/api/config");
   const usesHostedAssistant = Boolean(hostedAssistantUrl) || (import.meta.env.PROD && !isPagesBuild);
+  const productionAccessDisabled = identityError.includes("disabled in production");
   function navigateTo(section) {
     setActiveNav(section);
     document.getElementById(section)?.scrollIntoView({behavior:"smooth",block:"start"});
@@ -458,12 +459,14 @@ function App() {
       <section className="auth-card">
         <div className="brand-mark auth-brand"><HeartPulse size={25}/></div>
         <p className="eyebrow">CARESPHERE PRIVATE WORKSPACE</p>
-        <h1>Sign in to your account</h1>
-        <p className="auth-description">Patient records are kept separate by the verified Google account that created them. Sign in to view or add this account's records.</p>
+        <h1>{productionAccessDisabled ? "Production access is disabled" : "Sign in to your account"}</h1>
+        <p className="auth-description">{productionAccessDisabled
+          ? "This demo is not approved for clinical use. Clinic authentication, role-based permissions, Oracle Health integration, and security/privacy review must be completed before production records can be enabled."
+          : "Google sign-in is for fictional demo data only; it does not provide clinic roles or authorization."}</p>
         <div ref={googleButtonRef} className="google-signin-button"/>
         {identityConfigLoading&&<p className="auth-description" role="status">Loading Google sign-in…</p>}
         {identityError&&<p className="auth-error" role="alert">{identityError}</p>}
-        <div className="auth-privacy"><AlertTriangle size={16}/><span>MongoDB stores records remotely; this is not local-only processing. Google sign-in restricts access through the app but does not make this demo suitable for real patient data. Do not enter real health information.</span></div>
+        <div className="auth-privacy"><AlertTriangle size={16}/><span>MongoDB stores local demo records remotely; this is not local-only processing. This demo is not suitable for real patient data. Do not enter real health information.</span></div>
       </section>
     </main>;
   }
