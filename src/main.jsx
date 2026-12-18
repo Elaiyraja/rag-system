@@ -68,6 +68,9 @@ function App() {
   const filtered = patients.filter(p => p.name.toLowerCase().includes(query.toLowerCase()) || p.code.toLowerCase().includes(query.toLowerCase()));
   const update = (key, value) => setForm(old => ({...old, [key]:value}));
   const assessment = result || {level:"green", score:1, label:"No assessment yet", advice:"Enter symptoms to view a demo urgency indication.", symptoms:[]};
+  const hostedAssistantUrl = import.meta.env.VITE_ASSISTANT_API_URL?.trim() || "";
+  const isPagesBuild = import.meta.env.BASE_URL === "/rag-system/";
+  const usesHostedAssistant = Boolean(hostedAssistantUrl) || (import.meta.env.PROD && !isPagesBuild);
   function navigateTo(section) {
     setActiveNav(section);
     document.getElementById(section)?.scrollIntoView({behavior:"smooth",block:"start"});
@@ -88,8 +91,8 @@ function App() {
     e.preventDefault();
     const question = assistantQuestion.trim();
     if (!question || assistantLoading) return;
-    if (import.meta.env.BASE_URL === "/rag-system/") {
-      setAssistantError("GitHub Pages hosts the demo UI only. Run this app locally with Ollama for RAG answers, or deploy the Node RAG API separately.");
+    if (isPagesBuild && !hostedAssistantUrl) {
+      setAssistantError("The public assistant backend is not configured yet. Deploy the Vercel API, then add VITE_ASSISTANT_API_URL to the GitHub Actions repository variables.");
       return;
     }
 
@@ -98,13 +101,13 @@ function App() {
     setAssistantError("");
     setAssistantLoading(true);
     try {
-      const response = await fetch("/api/assistant", {
+      const response = await fetch(hostedAssistantUrl || "/api/assistant", {
         method:"POST",
         headers:{"content-type":"application/json"},
         body:JSON.stringify({question})
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "The local assistant could not answer.");
+      if (!response.ok) throw new Error(data.error || "The assistant could not answer.");
       const answer = {id:Date.now()+Math.random(), role:"assistant", text:data.answer, sources:data.sources || []};
       setAssistantMessages(old => [...old, answer]);
       if (voiceReplies && canSpeak) {
@@ -112,7 +115,7 @@ function App() {
         window.speechSynthesis.speak(new window.SpeechSynthesisUtterance(answer.text));
       }
     } catch (error) {
-      setAssistantError(error.message || "The local assistant could not answer.");
+      setAssistantError(error.message || "The assistant could not answer.");
     } finally {
       setAssistantLoading(false);
     }
@@ -388,15 +391,15 @@ function App() {
         </div>
       </section>
       <section className="panel assistant-panel" id="assistant">
-        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{import.meta.env.BASE_URL === "/rag-system/"?"The GitHub Pages build hosts the UI only; RAG answers need a separate backend.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">LOCAL RAG</span></div>
-        <div className="assistant-safety"><AlertTriangle size={15}/><span>Educational demo only. Don't enter or speak patient-identifying information. Uploaded files are not included. Browser speech may use its provider; a network failure falls back to local transcription. This assistant cannot diagnose or recommend treatment.</span></div>
+        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{isPagesBuild&&!hostedAssistantUrl?"The GitHub Pages build is waiting for its separately hosted RAG backend.":usesHostedAssistant?"Answers use the built-in educational notes through the hosted OpenAI service.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">{usesHostedAssistant?"HOSTED RAG":"LOCAL RAG"}</span></div>
+        <div className="assistant-safety"><AlertTriangle size={15}/><span>Educational demo only. Don't enter or speak patient-identifying information. Uploaded files are not included. {usesHostedAssistant?"Public assistant questions are processed by OpenAI through Vercel.":"Browser speech may use its provider; a network failure falls back to local transcription."} This assistant cannot diagnose or recommend treatment.</span></div>
         <div className="assistant-messages" role="log" aria-live="polite" aria-label="Assistant conversation">
           {assistantMessages.map(message=><article className={"assistant-message "+message.role} key={message.id}>
             <div className="message-speaker">{message.role==="assistant"?"CareSphere assistant":"You"}</div>
             <p>{message.text}</p>
             {message.sources?.length>0&&<div className="message-sources"><b>Retrieved demo notes</b><ul>{message.sources.map(source=><li key={source.title}>{source.title}</li>)}</ul></div>}
           </article>)}
-          {assistantLoading&&<div className="assistant-loading" role="status"><span className="loading-dot"/>Retrieving notes and generating a response locally…</div>}
+          {assistantLoading&&<div className="assistant-loading" role="status"><span className="loading-dot"/>Retrieving notes and generating a response…</div>}
         </div>
         {assistantError&&<p className="assistant-error" role="alert">{assistantError}</p>}
         <form className="assistant-form" onSubmit={askAssistant}>
