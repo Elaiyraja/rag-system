@@ -391,7 +391,7 @@ function App() {
         </div>
       </section>
       <section className="panel assistant-panel" id="assistant">
-        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{isPagesBuild&&!hostedAssistantUrl?"The GitHub Pages build is waiting for its separately hosted RAG backend.":usesHostedAssistant?"Answers use the built-in educational notes through the hosted OpenAI service.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">{usesHostedAssistant?"HOSTED RAG":"LOCAL RAG"}</span></div>
+        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{isPagesBuild&&!hostedAssistantUrl?"The GitHub Pages build is waiting for its separately hosted RAG backend.":usesHostedAssistant?"Answers use the built-in educational notes through the hosted OpenAI service.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">{isPagesBuild&&!hostedAssistantUrl?"RAG SETUP":usesHostedAssistant?"HOSTED RAG":"LOCAL RAG"}</span></div>
         <div className="assistant-safety"><AlertTriangle size={15}/><span>Educational demo only. Don't enter or speak patient-identifying information. Uploaded files are not included. {usesHostedAssistant?"Public assistant questions are processed by OpenAI through Vercel.":"Browser speech may use its provider; a network failure falls back to local transcription."} This assistant cannot diagnose or recommend treatment.</span></div>
         <div className="assistant-messages" role="log" aria-live="polite" aria-label="Assistant conversation">
           {assistantMessages.map(message=><article className={"assistant-message "+message.role} key={message.id}>
