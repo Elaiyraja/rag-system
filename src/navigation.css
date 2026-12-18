@@ -1,0 +1,41 @@
+html {
+  scroll-behavior: smooth;
+}
+
+#overview,
+#patients,
+#records,
+#assessment,
+#appointments {
+  scroll-margin-top: 20px;
+}
+
+.appointments-panel {
+  margin-top: 18px;
+}
+
+@media (max-width: 720px) {
+  .sidebar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .sidebar .brand {
+    flex: 0 0 auto;
+    padding: 0 8px;
+  }
+
+  .sidebar .side-label {
+    display: none;
+  }
+
+  .sidebar .nav,
+  .sidebar .nav:not(.active) {
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
+}
