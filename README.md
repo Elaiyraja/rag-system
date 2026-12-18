@@ -39,7 +39,6 @@ Optional model/port settings can be supplied as environment variables before sta
    - Optional `OPENAI_CHAT_MODEL`: defaults to `gpt-4o-mini`.
    - Optional `OPENAI_EMBED_MODEL`: defaults to `text-embedding-3-small`.
 3. Configure an OpenAI project usage/spending limit before allowing public use. The API has a best-effort limit of five questions per minute per IP per running function instance; it is not a global billing cap.
-4. Copy the Vercel deployment URL and append `/api/assistant`, for example `https://your-project.vercel.app/api/assistant`.
-5. In GitHub, open **Settings > Secrets and variables > Actions > Variables**, create `VITE_ASSISTANT_API_URL` with that full endpoint URL, then rerun the **Deploy CareSphere demo to GitHub Pages** workflow.
+4. The Pages workflow is configured to call `https://rag-system-lyart-xi.vercel.app/api/assistant`. If you change the Vercel project domain, set the GitHub Actions variable `VITE_ASSISTANT_API_URL` to the new full endpoint URL to override this default.
 
-After the Pages workflow completes, the public assistant sends questions to OpenAI using the built-in demo notes. Uploaded files are not sent to the backend. Until both the Vercel environment and GitHub Actions variable are configured, the Pages assistant stays disabled with a setup message. Local development remains connected to Ollama.
+After the Pages workflow completes, the public assistant sends questions to OpenAI using the built-in demo notes once `OPENAI_API_KEY` is configured in Vercel. Uploaded files are not sent to the backend. Until the key is configured, the API responds with an explicit setup error. Local development remains connected to Ollama.

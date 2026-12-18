@@ -34,7 +34,7 @@ jobs:
         run: npm test
       - name: Build static site
         env:
-          VITE_ASSISTANT_API_URL: ${{ vars.VITE_ASSISTANT_API_URL }}
+          VITE_ASSISTANT_API_URL: ${{ vars.VITE_ASSISTANT_API_URL || 'https://rag-system-lyart-xi.vercel.app/api/assistant' }}
         run: npm run build
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
