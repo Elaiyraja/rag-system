@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity, LayoutDashboard, Users, FileText, HeartPulse, CalendarDays, Search, Plus, UploadCloud, AlertTriangle, Clock3, Trash2, ChevronRight, Stethoscope, Moon, Brain, Footprints, Heart, X, Bot, Mic, Send, Volume2, VolumeX, LogOut } from "lucide-react";
+import {summarizePatientReportedSymptoms} from "./assessment.js";
 import "./style.css";
 import "./navigation.css";
 import "./assistant.css";
@@ -9,6 +10,8 @@ import "./privacy.css";
 function emptyAssessmentForm() {
   return {abdominal:false, leg:false, headache:false, sleep:false, fatigue:false, irregular:false, periodPain:false, pain:3, duration:"today", worsening:"no", severe:"no", fainting:"no", breathing:"no", notes:""};
 }
+
+const initialGoogleClientId = import.meta.env.PROD ? "" : import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "";
 
 async function requestPrivateData(apiUrl, token, method = "GET", body) {
   const response = await fetch(apiUrl || "/api/records", {
@@ -29,37 +32,13 @@ async function requestPrivateData(apiUrl, token, method = "GET", body) {
   return data;
 }
 
-function assess(data) {
-  const symptoms = [];
-  if (data.abdominal) symptoms.push("Abdominal / stomach pain");
-  if (data.leg) symptoms.push("Leg pain");
-  if (data.headache) symptoms.push("Headache");
-  if (data.sleep) symptoms.push("Sleep difficulty");
-  if (data.fatigue) symptoms.push("Fatigue");
-  if (data.irregular) symptoms.push("Irregular periods");
-  if (data.periodPain) symptoms.push("Period-related pain");
-
-  const urgent = data.severe === "yes" || data.fainting === "yes" || data.breathing === "yes";
-  const high = data.pain >= 8 || data.duration === "more" || data.worsening === "yes";
-  const moderate = data.pain >= 4 || symptoms.length >= 3 || data.sleep === true;
-  let level = urgent ? "red" : high ? "red" : moderate ? "yellow" : "green";
-  let score = urgent ? 7 : high ? 6 : moderate ? 3 : 1;
-  let label = level === "red" ? "Urgent assessment" : level === "yellow" ? "Clinician review advised" : "Lower urgency";
-  let advice = level === "red"
-    ? "Seek urgent medical assessment now. If symptoms are severe or rapidly worsening, contact local emergency services."
-    : level === "yellow"
-    ? "Arrange a healthcare professional review, especially if symptoms persist, recur, or affect daily activities."
-    : "No urgent warning was selected. Monitor symptoms and seek medical advice if they persist, recur, or worsen.";
-  return { symptoms, level, score, label, advice };
-}
-
 function App() {
   const [patients, setPatients] = useState([]);
   const [active, setActive] = useState(null);
   const [idToken, setIdToken] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
-  const [googleClientId, setGoogleClientId] = useState(import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || "");
-  const [identityConfigLoading, setIdentityConfigLoading] = useState(!import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim());
+  const [googleClientId, setGoogleClientId] = useState(initialGoogleClientId);
+  const [identityConfigLoading, setIdentityConfigLoading] = useState(!initialGoogleClientId);
   const [identityError, setIdentityError] = useState("");
   const [recordsError, setRecordsError] = useState("");
   const [recordsLoading, setRecordsLoading] = useState(false);
@@ -82,7 +61,6 @@ function App() {
   const [listening, setListening] = useState(false);
   const [voiceStarting, setVoiceStarting] = useState(false);
   const [voiceProcessing, setVoiceProcessing] = useState(false);
-  const recognitionRef = useRef(null);
   const recorderRef = useRef(null);
   const audioStreamRef = useRef(null);
   const recordedChunksRef = useRef([]);
@@ -95,7 +73,7 @@ function App() {
   const [newPatient, setNewPatient] = useState({name:"", age:"", sex:"Female"});
   const filtered = patients.filter(p => p.name.toLowerCase().includes(query.toLowerCase()) || p.code.toLowerCase().includes(query.toLowerCase()));
   const update = (key, value) => setForm(old => ({...old, [key]:value}));
-  const assessment = result || {level:"green", score:1, label:"No assessment yet", advice:"Enter symptoms to view a demo urgency indication.", symptoms:[]};
+  const assessment = result || {symptoms:[]};
   const hostedAssistantUrl = import.meta.env.VITE_ASSISTANT_API_URL?.trim() || "";
   const privateDataApiUrl = import.meta.env.VITE_DATA_API_URL?.trim() || "";
   const isPagesBuild = import.meta.env.BASE_URL === "/rag-system/";
@@ -106,7 +84,8 @@ function App() {
     setActiveNav(section);
     document.getElementById(section)?.scrollIntoView({behavior:"smooth",block:"start"});
   }
-  const canListen = typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const canListen = typeof window !== "undefined"
+    && Boolean(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined");
   const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
 
   useEffect(() => {
@@ -207,7 +186,7 @@ function App() {
         setActive(records[0] || null);
         const savedAssessment = records[0]?.assessment;
         setForm(savedAssessment ? {...emptyAssessmentForm(), ...savedAssessment} : emptyAssessmentForm());
-        setResult(savedAssessment ? assess(savedAssessment) : null);
+        setResult(savedAssessment ? {symptoms:summarizePatientReportedSymptoms(savedAssessment)} : null);
       } catch (error) {
         if (!disposed && idTokenRef.current === idToken) setRecordsError(error.message || "Private records could not be loaded.");
       } finally {
@@ -221,7 +200,6 @@ function App() {
   }, [idToken, privateDataApiUrl]);
 
   useEffect(() => () => {
-    recognitionRef.current?.abort();
     if (recordingTimerRef.current) clearTimeout(recordingTimerRef.current);
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     audioStreamRef.current?.getTracks().forEach(track => track.stop());
@@ -324,8 +302,6 @@ function App() {
     let audio;
     try {
       audio = await stopRecording(true);
-      recognitionRef.current?.abort();
-      recognitionRef.current = null;
       offlineFallbackRef.current = false;
       setListening(false);
       if (!audio || !audio.size) {
@@ -367,84 +343,40 @@ function App() {
 
   async function toggleListening() {
     if (listening) {
-      if (offlineFallbackRef.current) {
-        await transcribeOfflineRecording();
-      } else {
-        recognitionRef.current?.stop();
-        setVoiceNotice("Finishing browser speech recognition…");
-      }
+      await transcribeOfflineRecording();
       return;
     }
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setVoiceNotice("Voice input is not supported in this browser. You can type your question instead.");
+    if (!canListen) {
+      setVoiceNotice("Local voice recording is not supported in this browser. You can type your question instead.");
       return;
     }
-    const recognition = new SpeechRecognition();
-    recognition.lang = navigator.language || "en-US";
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.onresult = event => {
-      const transcript = event.results[0][0].transcript.trim();
-      if (transcript) setAssistantQuestion(old => `${old}${old ? " " : ""}${transcript}`);
-      setVoiceNotice(transcript ? "Voice input ready. Review it, then tap Ask." : "");
-      offlineFallbackRef.current = false;
-      void stopRecording(false);
-    };
-    recognition.onerror = event => {
-      if (event.error === "network" && recorderRef.current) {
-        offlineFallbackRef.current = true;
-        setVoiceNotice("Browser speech service is offline. Speak, then tap Stop to transcribe on this device. The first fallback use downloads a speech model.");
-        return;
-      }
-      setListening(false);
-      void stopRecording(false);
-      setVoiceNotice(event.error === "not-allowed"
-        ? "Microphone access was denied. Allow microphone access in your browser settings to use voice input."
-        : event.error === "network"
-        ? "Browser speech service is unavailable and local recording could not start. Check your connection or type your question."
-        : `Voice input failed (${event.error}). You can type your question instead.`);
-    };
-    recognition.onend = () => {
-      recognitionRef.current = null;
-      if (!offlineFallbackRef.current) {
-        setListening(false);
-        void stopRecording(false);
-      }
-    };
-    recognitionRef.current = recognition;
     setListening(true);
     setVoiceStarting(true);
-    offlineFallbackRef.current = false;
-    setVoiceNotice("Starting microphone…");
+    offlineFallbackRef.current = true;
+    setVoiceNotice("Requesting microphone access…");
     try {
-      if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
-        const stream = await navigator.mediaDevices.getUserMedia({audio:true});
-        audioStreamRef.current = stream;
-        recordedChunksRef.current = [];
-        const recorder = new MediaRecorder(stream);
-        recorder.addEventListener("dataavailable", event => {
-          if (event.data.size) recordedChunksRef.current.push(event.data);
-        });
-        recorderRef.current = recorder;
-        recorder.start();
-        recordingTimerRef.current = setTimeout(() => {
-          if (offlineFallbackRef.current) {
-            void transcribeOfflineRecording();
-          } else {
-            recognitionRef.current?.stop();
-            setVoiceNotice("The 30-second recording limit was reached. Finishing voice input…");
-          }
-        }, 30000);
-      }
-      recognition.start();
-      setVoiceNotice("Listening… speak now.");
+      const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+      audioStreamRef.current = stream;
+      recordedChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.addEventListener("dataavailable", event => {
+        if (event.data.size) recordedChunksRef.current.push(event.data);
+      });
+      recorderRef.current = recorder;
+      recorder.start();
+      recordingTimerRef.current = setTimeout(() => {
+        void transcribeOfflineRecording();
+      }, 30000);
+      setVoiceNotice("Recording on this device. Stop to transcribe locally.");
     } catch (error) {
-      recognitionRef.current = null;
       setListening(false);
       offlineFallbackRef.current = false;
-      void stopRecording(false);
-      setVoiceNotice(`Could not start voice input: ${error.message}`);
+      if (recorderRef.current) await stopRecording(false);
+      else {
+        audioStreamRef.current?.getTracks().forEach(track => track.stop());
+        audioStreamRef.current = null;
+      }
+      setVoiceNotice(`Could not start local voice recording: ${error.message}`);
     } finally {
       setVoiceStarting(false);
     }
@@ -487,7 +419,7 @@ function App() {
       const savedAssessment = {...form};
       setPatients(old => old.map(patient => patient.id === recordId ? {...patient, assessment:savedAssessment} : patient));
       setActive(old => old?.id === recordId ? {...old, assessment:savedAssessment} : old);
-      setResult(assess(savedAssessment));
+      setResult({symptoms:summarizePatientReportedSymptoms(savedAssessment)});
     } catch (error) {
       if (idTokenRef.current === requestToken) setRecordsError(error.message || "Assessment could not be saved.");
     } finally {
@@ -559,14 +491,14 @@ function App() {
       <section className="stats">
         <div className="stat-card"><div className="stat-icon blue"><Users/></div><div><span>Total patients</span><strong>{patients.length.toString().padStart(2,"0")}</strong><small>Private account records</small></div></div>
         <div className="stat-card"><div className="stat-icon mint"><Activity/></div><div><span>Assessments</span><strong>{patients.filter(patient => patient.assessment).length.toString().padStart(2,"0")}</strong><small>Saved to MongoDB</small></div></div>
-        <div className="stat-card"><div className="stat-icon amber"><Clock3/></div><div><span>Need review</span><strong>{result && result.level !== "green" ? "01" : "00"}</strong><small>Based on demo rules</small></div></div>
+        <div className="stat-card"><div className="stat-icon amber"><Clock3/></div><div><span>Clinical interpretation</span><strong>Not provided</strong><small>Follow approved care protocols</small></div></div>
       </section>
 
       <div className="content-grid">
         <section className="panel patient-panel" id="patients">
           <div className="panel-head"><div><h2>Patients</h2><p>Select a private record to review</p></div><button className="primary small" onClick={()=>setShowForm(true)} disabled={assessmentSaving}><Plus size={16}/> Add patient</button></div>
           <div className="searchbox"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search patient name or ID"/></div>
-          <div className="patient-list">{filtered.length ? filtered.map(p=><button key={p.id} disabled={assessmentSaving} className={"patient-row "+(active?.id===p.id?"selected":"")} onClick={()=>{setActive(p);setFiles([]);setForm(p.assessment?{...emptyAssessmentForm(),...p.assessment}:emptyAssessmentForm());setResult(p.assessment?assess(p.assessment):null);}}><div className="patient-avatar">{p.name.split(" ").map(x=>x[0]).join("").replace(".","").slice(0,2)}</div><div className="patient-info"><b>{p.name}</b><small>{p.code} · {p.age} yrs · {p.sex}</small></div><span className={"status "+(p.status==="Stable"?"stable":p.status==="Review"?"review":"follow")}>{p.status}</span><ChevronRight size={16} className="chev"/></button>) : <div className="empty-private-records">No saved patient records{query?" match this search":""}. Add a record to begin.</div>}</div>
+          <div className="patient-list">{filtered.length ? filtered.map(p=><button key={p.id} disabled={assessmentSaving} className={"patient-row "+(active?.id===p.id?"selected":"")} onClick={()=>{setActive(p);setFiles([]);setForm(p.assessment?{...emptyAssessmentForm(),...p.assessment}:emptyAssessmentForm());setResult(p.assessment?{symptoms:summarizePatientReportedSymptoms(p.assessment)}:null);}}><div className="patient-avatar">{p.name.split(" ").map(x=>x[0]).join("").replace(".","").slice(0,2)}</div><div className="patient-info"><b>{p.name}</b><small>{p.code} · {p.age} yrs · {p.sex}</small></div><span className={"status "+(p.status==="Stable"?"stable":p.status==="Review"?"review":"follow")}>{p.status}</span><ChevronRight size={16} className="chev"/></button>) : <div className="empty-private-records">No saved patient records{query?" match this search":""}. Add a record to begin.</div>}</div>
           <div className="panel-foot">Showing {filtered.length} private records <span>Google account scoped</span></div>
         </section>
 
@@ -584,7 +516,7 @@ function App() {
       </div>
 
       <section className="panel assessment-panel" id="assessment">
-        <div className="panel-head"><div><h2>Symptom & body condition assessment</h2><p>Record symptoms reported by the patient. This is not a diagnosis.</p></div><span className="demo-pill">RULE-BASED DEMO</span></div>
+        <div className="panel-head"><div><h2>Patient-reported symptoms</h2><p>Document symptoms as reported. No urgency score or clinical recommendation is generated.</p></div><span className="demo-pill">DOCUMENTATION ONLY</span></div>
         <div className="assessment-layout">
           <fieldset className="assessment-fields" disabled={!active || assessmentSaving}>
           <div className="symptom-area">
@@ -597,22 +529,20 @@ function App() {
             <div className="form-row"><label>Fainting or feeling about to faint?<select value={form.fainting} onChange={e=>update("fainting",e.target.value)}><option value="no">No</option><option value="yes">Yes</option></select></label><label>Difficulty breathing or chest pain?<select value={form.breathing} onChange={e=>update("breathing",e.target.value)}><option value="no">No</option><option value="yes">Yes</option></select></label></div>
             <label className="notes-label">Additional notes<textarea value={form.notes} onChange={e=>update("notes",e.target.value)} placeholder="When does the pain happen? Does it affect sleep or daily activities? (Avoid unnecessary identifying details.)"/></label>
             {!active&&<p className="assessment-disabled-note">Select or add a patient record before saving an assessment.</p>}
-            <button className="primary assess-btn" onClick={saveAssessment}><Activity size={17}/>{assessmentSaving?"Saving…":"Save demo assessment"}</button>
+            <button className="primary assess-btn" onClick={saveAssessment}><Activity size={17}/>{assessmentSaving?"Saving…":"Save reported symptoms"}</button>
           </div>
           </fieldset>
           <aside className="result-card">
-            <div className="result-top"><span>ASSESSMENT RESULT</span><span className="spark">✦</span></div>
-            <div className={"result-orb "+assessment.level}><div className="orb-inner"><HeartPulse size={30}/><strong>{result ? assessment.score+"/7" : "—"}</strong><small>urgency score</small></div></div>
-            <div className={"result-label "+assessment.level}><i/> {assessment.label}</div>
-            <p className="result-advice">{assessment.advice}</p>
+            <div className="result-top"><span>RECORDED INFORMATION</span></div>
+            <p className="result-advice">This form records patient reports only. Follow the clinic’s approved assessment and escalation procedures.</p>
             <div className="result-symptoms"><b>Reported symptoms</b>{assessment.symptoms.length ? assessment.symptoms.map(s=><span key={s}>• {s}</span>) : <small>Complete the symptom form to see selected symptoms.</small>}</div>
-            <div className="result-disclaimer"><AlertTriangle size={15}/> This colour and score are illustrative only. They are not clinically validated and must not be used to diagnose, rule out, or stage any disease.</div>
+            <div className="result-disclaimer"><AlertTriangle size={15}/> This form does not provide triage, diagnosis, or treatment advice. Do not use it to assess an emergency.</div>
           </aside>
         </div>
       </section>
       <section className="panel assistant-panel" id="assistant">
-        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{isPagesBuild&&!hostedAssistantUrl?"The GitHub Pages build is waiting for its separately hosted RAG backend.":usesHostedAssistant?"Answers use the built-in educational notes through the hosted OpenAI service.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">{isPagesBuild&&!hostedAssistantUrl?"RAG SETUP":usesHostedAssistant?"HOSTED RAG":"LOCAL RAG"}</span></div>
-        <div className="assistant-safety"><AlertTriangle size={15}/><span>Educational demo only. Don't enter or speak patient-identifying information. Uploaded files are not included. {usesHostedAssistant?"Public assistant questions are processed by OpenAI through Vercel.":"Browser speech may use its provider; a network failure falls back to local transcription."} This assistant cannot diagnose or recommend treatment.</span></div>
+        <div className="panel-head"><div><h2>CareSphere assistant</h2><p>{isPagesBuild&&!hostedAssistantUrl?"The hosted RAG backend is not configured.":usesHostedAssistant?"The hosted OpenAI endpoint is disabled unless explicitly enabled.":"Answers are retrieved from built-in educational notes using your local Ollama service."}</p></div><span className="demo-pill">{isPagesBuild&&!hostedAssistantUrl?"RAG SETUP":usesHostedAssistant?"HOSTED RAG":"LOCAL RAG"}</span></div>
+        <div className="assistant-safety"><AlertTriangle size={15}/><span>Educational demo only. Don't enter or speak patient-identifying information. Uploaded files are not included. {usesHostedAssistant?"If explicitly enabled, hosted questions are sent to OpenAI through Vercel.":"Questions are sent to the configured Ollama service."} Voice recording stays in this browser and transcription runs locally; this assistant cannot diagnose or recommend treatment.</span></div>
         <div className="assistant-messages" role="log" aria-live="polite" aria-label="Assistant conversation">
           {assistantMessages.map(message=><article className={"assistant-message "+message.role} key={message.id}>
             <div className="message-speaker">{message.role==="assistant"?"CareSphere assistant":"You"}</div>
@@ -630,7 +560,7 @@ function App() {
             <button type="submit" className="primary assistant-send" disabled={!assistantQuestion.trim()||assistantLoading||voiceProcessing}><Send size={16}/> Ask</button>
           </div>
           <div className="assistant-tools">
-            <span aria-live="polite">{voiceNotice||(!canListen?"Voice input is not supported in this browser.":"Browser speech is preferred; a local model is used if its speech service is offline.")}</span>
+            <span aria-live="polite">{voiceNotice||(!canListen?"Local voice recording is not supported in this browser.":"Voice is recorded on this device and transcribed locally.")}</span>
             <button type="button" className="voice-reply-toggle" onClick={toggleVoiceReplies} aria-pressed={voiceReplies} title={canSpeak?"Toggle spoken responses":"Spoken responses not supported in this browser"}><>{voiceReplies?<Volume2 size={15}/>:<VolumeX size={15}/>} Voice replies {voiceReplies?"on":"off"}</></button>
           </div>
         </form>

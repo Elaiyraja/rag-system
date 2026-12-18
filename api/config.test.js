@@ -49,6 +49,23 @@ test("reports missing Google configuration with the server-side setup instructio
   assert.match(response.payload.error, /Add GOOGLE_CLIENT_ID.*redeploy Vercel/);
 });
 
+test("does not expose production sign-in configuration before clinical controls are ready", async () => {
+  const handler = createConfigHandler({
+    env:{
+      NODE_ENV:"production",
+      GOOGLE_CLIENT_ID:"public-client-id.apps.googleusercontent.com",
+      DATA_ALLOWED_ORIGINS:allowedOrigin
+    }
+  });
+  const response = makeResponse();
+
+  await handler({method:"GET", headers:{origin:allowedOrigin}}, response);
+
+  assert.equal(response.statusCode, 503);
+  assert.match(response.payload.error, /disabled in production/);
+  assert.equal(response.payload.googleClientId, undefined);
+});
+
 test("rejects origins outside the configured allowlist", async () => {
   const handler = createConfigHandler({
     env:{GOOGLE_CLIENT_ID:"public-client-id", DATA_ALLOWED_ORIGINS:allowedOrigin}

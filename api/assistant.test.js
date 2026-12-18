@@ -6,13 +6,16 @@ const allowedOrigin = "https://elaiyraja.github.io";
 let originalFetch;
 let originalApiKey;
 let originalAllowedOrigin;
+let originalHostedAssistant;
 
 test.beforeEach(() => {
   originalFetch = globalThis.fetch;
   originalApiKey = process.env.OPENAI_API_KEY;
   originalAllowedOrigin = process.env.ALLOWED_ORIGIN;
+  originalHostedAssistant = process.env.ENABLE_HOSTED_ASSISTANT;
   process.env.OPENAI_API_KEY = "test-key-not-a-real-secret";
   process.env.ALLOWED_ORIGIN = allowedOrigin;
+  process.env.ENABLE_HOSTED_ASSISTANT = "true";
 });
 
 test.afterEach(() => {
@@ -21,6 +24,8 @@ test.afterEach(() => {
   else process.env.OPENAI_API_KEY = originalApiKey;
   if (originalAllowedOrigin === undefined) delete process.env.ALLOWED_ORIGIN;
   else process.env.ALLOWED_ORIGIN = originalAllowedOrigin;
+  if (originalHostedAssistant === undefined) delete process.env.ENABLE_HOSTED_ASSISTANT;
+  else process.env.ENABLE_HOSTED_ASSISTANT = originalHostedAssistant;
 });
 
 function makeRequest({origin = allowedOrigin, ip = "203.0.113.1", question = "What does this demo say about uploaded documents?"} = {}) {
@@ -110,6 +115,22 @@ test("rejects empty questions before calling OpenAI", async () => {
   await handler(makeRequest({question:"  ", ip:"203.0.113.23"}), res);
 
   assert.equal(res.statusCode, 400);
+  assert.equal(calledOpenAi, false);
+});
+
+test("does not call OpenAI when hosted assistant is disabled", async () => {
+  process.env.ENABLE_HOSTED_ASSISTANT = "false";
+  let calledOpenAi = false;
+  globalThis.fetch = async () => {
+    calledOpenAi = true;
+    throw new Error("OpenAI must not be called when hosted assistant is disabled");
+  };
+  const res = makeResponse();
+
+  await handler(makeRequest({ip:"203.0.113.25"}), res);
+
+  assert.equal(res.statusCode, 503);
+  assert.match(res.payload.error, /disabled/);
   assert.equal(calledOpenAi, false);
 });
 

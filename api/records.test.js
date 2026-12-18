@@ -83,6 +83,34 @@ test("requires an authorization header before accessing MongoDB", async () => {
   assert.equal(queried, false);
 });
 
+test("keeps production clinical records disabled until production controls are implemented", async () => {
+  let authenticated = false;
+  let queried = false;
+  const handler = createRecordsHandler({
+    env:{
+      NODE_ENV:"production",
+      GOOGLE_CLIENT_ID:"test-client",
+      DATA_ALLOWED_ORIGINS:allowedOrigin
+    },
+    authenticate:async () => {
+      authenticated = true;
+      return {id:"account-a", email:"account-a@example.com"};
+    },
+    getCollection:async () => {
+      queried = true;
+      throw new Error("Production requests must not access the database.");
+    }
+  });
+  const response = makeResponse();
+
+  await handler(makeRequest(), response);
+
+  assert.equal(response.statusCode, 503);
+  assert.match(response.payload.error, /disabled in production/);
+  assert.equal(authenticated, false);
+  assert.equal(queried, false);
+});
+
 test("returns only records owned by the verified account", async () => {
   const {handler} = setup({records:[
     {_id:new ObjectId(), ownerId:"account-a", name:"Private A", age:24, sex:"Female", code:"PT-100001", status:"New", createdAt:new Date(), updatedAt:new Date()},

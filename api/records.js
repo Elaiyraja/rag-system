@@ -170,6 +170,11 @@ export function createRecordsHandler({
       res.setHeader("Allow", "GET, POST, PATCH, OPTIONS");
       return send(res, 405, {error:"Use GET, POST, or PATCH for private records."});
     }
+    if (env.NODE_ENV === "production") {
+      return send(res, 503, {
+        error:"Clinical records are disabled in production until managed clinic authentication, role-based access, Oracle Health integration, and security/privacy review are complete."
+      });
+    }
 
     let account;
     try {

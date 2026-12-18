@@ -166,6 +166,9 @@ export default async function handler(req, res) {
     res.setHeader("Allow", "POST, OPTIONS");
     return send(res, 405, {error:"Use POST to ask the assistant."});
   }
+  if (process.env.ENABLE_HOSTED_ASSISTANT !== "true") {
+    return send(res, 503, {error:"The hosted assistant is disabled. Use the private Ollama-backed service instead."});
+  }
 
   let question;
   try {

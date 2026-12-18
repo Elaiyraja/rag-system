@@ -29,6 +29,11 @@ export function createConfigHandler({env = process.env} = {}) {
       res.setHeader("Allow", "GET, OPTIONS");
       return send(res, 405, {error:"Use GET to load sign-in configuration."});
     }
+    if (env.NODE_ENV === "production") {
+      return send(res, 503, {
+        error:"Clinical record sign-in is disabled in production until managed clinic authentication, role-based access, Oracle Health integration, and security/privacy review are complete."
+      });
+    }
     if (!env.GOOGLE_CLIENT_ID) {
       return send(res, 503, {error:"Google sign-in is not configured on the Vercel server. Add GOOGLE_CLIENT_ID, then redeploy Vercel."});
     }
